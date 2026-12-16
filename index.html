@@ -23,6 +23,10 @@ covers a practical subset of SQL, not full SQL.</p>
 <p><code>parse(query, opts?)</code> returns <code>{ method, query, relation? }</code>. <code>method</code> names the
 ValtheraDB method and <code>query</code> is its argument, for example
 <code>db.find(parsedQuery.query)</code>.</p>
+<p><code>parseAll(query, opts?)</code> returns an array of results for semicolon-separated
+statements. <code>parse</code> rejects multiple statements and points to <code>parseAll</code>.
+Line (<code>--</code>) and block (<code>/* ... */</code>) comments are stripped before parsing, as are
+leading and repeated trailing semicolons.</p>
 <h2 id="commands" class="tsd-anchor-link">Commands<a href="#commands" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="assets/icons.svg#icon-anchor"></use></svg></a></h2>
 <table>
 <thead>
@@ -45,8 +49,16 @@ ValtheraDB method and <code>query</code> is its argument, for example
 <td><code>add</code> / <code>bulkAdd</code></td>
 </tr>
 <tr>
+<td><code>INSERT ... SET</code></td>
+<td><code>add</code></td>
+</tr>
+<tr>
 <td><code>INSERT ... ON DUPLICATE KEY</code></td>
 <td><code>updateOneOrAdd</code> / <code>toggleOne</code></td>
+</tr>
+<tr>
+<td><code>INSERT ... ON CONFLICT DO UPDATE</code></td>
+<td><code>updateOneOrAdd</code></td>
 </tr>
 <tr>
 <td><code>UPDATE</code></td>
@@ -83,29 +95,39 @@ ValtheraDB method and <code>query</code> is its argument, for example
 </tbody>
 </table>
 <p><code>TABLE</code> and <code>COLLECTION</code> are synonyms, as are <code>IF NOT EXISTS</code> and <code>IF EXISTS</code>.
-A trailing <code>;</code> is stripped.</p>
+Trailing semicolons are stripped.</p>
 <h2 id="select" class="tsd-anchor-link">SELECT<a href="#select" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="assets/icons.svg#icon-anchor"></use></svg></a></h2>
 <pre><code class="sql">SELECT name, email FROM users WHERE active = 1 ORDER BY name DESC LIMIT 10 OFFSET 20
 </code><button type="button">Copy</button></pre>
 
 <ul>
-<li>Projection: <code>*</code>, a column list, or <code>* EXCLUDE a, b</code>.</li>
-<li>WHERE: <code>=</code>, <code>&lt;</code>, <code>&gt;</code>, <code>&lt;=</code>, <code>&gt;=</code>, <code>!=</code>/<code>&lt;&gt;</code>, <code>IN</code>/<code>NOT IN</code>/<code>NOT ANY</code>,
-<code>IS [NOT] NULL</code>, <code>LIKE</code>/<code>ILIKE</code> (with <code>%</code> and <code>_</code>), <code>BETWEEN</code>, plus <code>AND</code>,
-<code>OR</code> and parentheses.</li>
-<li><code>ORDER BY field [ASC|DESC]</code> or <code>ORDER BY random()</code>, <code>GROUP BY field[, ...]</code>,
-<code>LIMIT n</code>, <code>OFFSET n</code>, <code>REVERSE</code>.</li>
-<li>Aggregates <code>MIN</code>, <code>MAX</code>, <code>AVG</code>, <code>COUNT</code> with an optional <code>AS alias</code>. Without
-one the parser derives the alias (<code>min_age</code>, ...).</li>
+<li>Projection: <code>*</code>, a column list, <code>DISTINCT field</code>, or <code>* EXCLUDE a, b</code>.</li>
+<li>WHERE: <code>=</code>, <code>&lt;</code>, <code>&gt;</code>, <code>&lt;=</code>, <code>&gt;=</code>, <code>!=</code>/<code>&lt;&gt;</code>, <code>IN</code>/<code>NOT IN</code>/<code>ANY</code>/<code>NOT ANY</code>
+(<code>NOT ANY</code> maps to <code>$nin</code>), <code>ALL</code>/<code>NOT ALL</code> (<code>$arrIncAll</code>), <code>IS [NOT] NULL</code>,
+<code>IS [NOT] TYPE string|number|boolean|...</code>, <code>EXISTS</code>/<code>NOT EXISTS</code>, <code>SIZE n</code>,
+<code>LIKE</code>/<code>ILIKE</code> (with <code>%</code> and <code>_</code>), <code>BETWEEN</code>, plus <code>AND</code>, <code>OR</code>, unary <code>NOT</code>
+and parentheses.</li>
+<li><code>ORDER BY field [ASC|DESC]</code> (comma-separated fields are supported), or
+<code>ORDER BY random()</code>, <code>GROUP BY field[, ...]</code>, <code>LIMIT n</code>, <code>LIMIT offset, n</code>,
+<code>OFFSET n</code>, <code>REVERSE</code>.</li>
+<li>Aggregates <code>MIN</code>, <code>MAX</code>, <code>AVG</code>, <code>SUM</code>, <code>COUNT</code> with an optional <code>AS alias</code>.
+Without one the parser derives the alias (<code>min_age</code>, <code>sum_price</code>, ...).</li>
 <li><code>COUNT(*)</code> must be used alone and maps to the <code>count</code> method.</li>
 </ul>
+<p>String literals accept SQL's doubled quotes (<code>'O''Brien'</code>), and booleans use
+<code>TRUE</code>/<code>FALSE</code>. <code>LIKE 'Jo%'</code> and <code>LIKE '%hn'</code> map to the cheaper core
+<code>$startsWith</code>/<code>$endsWith</code> operators; patterns with wildcards on both sides stay
+<code>$regex</code>.</p>
 <p>Projection goes to <code>query.findOpts</code>; sorting, paging, grouping and aggregates go
 to <code>query.dbFindOpts</code>.</p>
 <h3 id="join" class="tsd-anchor-link">JOIN<a href="#join" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <p>When <code>opts.defaultDbKey</code> is set, a <code>JOIN ... ON</code> query resolves to
 <code>relation-find</code>, with <code>[path, search, relations, findOpts, dbFindOpts]</code> in
 <code>relation</code>. Without <code>defaultDbKey</code> the JOIN is ignored and a plain <code>find</code> is
-returned.</p>
+returned. <code>INNER</code>, <code>LEFT</code>, <code>RIGHT</code>, <code>FULL</code> and <code>CROSS</code> (optionally with <code>OUTER</code>)
+are accepted as synonyms; aliases use <code>AS</code> or a bare name, and paths resolve to
+the real table name. An <code>ON</code> clause may contain several equalities joined by
+<code>AND</code>; the first one that identifies the primary/foreign key is used.</p>
 <pre><code class="typescript"><span class="hl-4">sqlParser</span><span class="hl-1">.</span><span class="hl-0">parse</span><span class="hl-1">(</span><br/><span class="hl-1">	</span><span class="hl-2">&quot;SELECT posts.*, users.name FROM posts JOIN users ON posts.userId = users.id WHERE posts.id = 1&quot;</span><span class="hl-1">,</span><br/><span class="hl-1">	{ </span><span class="hl-4">defaultDbKey:</span><span class="hl-1"> </span><span class="hl-2">&quot;db&quot;</span><span class="hl-1"> },</span><br/><span class="hl-1">);</span>
 </code><button type="button">Copy</button></pre>
 
@@ -120,11 +142,16 @@ UPDATE users SET name = 'John' WHERE id = 1
 DELETE FROM users WHERE id = 1
 </code><button type="button">Copy</button></pre>
 
-<p>Multiple rows map to <code>bulkAdd</code>. <code>ON DUPLICATE KEY UPDATE ...</code> maps to
-<code>updateOneOrAdd</code> and <code>ON DUPLICATE KEY DELETE</code> to <code>toggleOne</code>; both need exactly
-one row. <code>UPDATE</code> requires <code>WHERE</code>, and <code>DELETE</code> without <code>WHERE</code> clears the
-collection. Values may be single or double quoted, and numeric literals become
-numbers.</p>
+<p>Multiple rows map to <code>bulkAdd</code>. <code>ON DUPLICATE KEY UPDATE ...</code> and PostgreSQL's
+<code>ON CONFLICT (...) DO UPDATE SET ...</code> map to <code>updateOneOrAdd</code>, while
+<code>ON DUPLICATE KEY DELETE</code> maps to <code>toggleOne</code>; all need exactly one row.
+<code>ON CONFLICT DO NOTHING</code> is rejected because ValtheraDB has no skip-on-duplicate
+method. <code>INSERT INTO users SET a = 1, b = 2</code> is accepted as an <code>add</code>.</p>
+<p><code>UPDATE</code> requires <code>WHERE</code>; use <code>WHERE 1</code> for a full update. <code>DELETE</code> without
+<code>WHERE</code> clears the collection. Values may be single or double quoted, numeric
+literals become numbers, and <code>TRUE</code>/<code>FALSE</code> become booleans. A self-referencing
+assignment such as <code>SET count = count + 1</code> maps to core <code>$inc</code> (<code>-</code> maps to
+<code>$dec</code>) and can be mixed with plain assignments.</p>
 <h2 id="collections-and-indexes" class="tsd-anchor-link">Collections and indexes<a href="#collections-and-indexes" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="assets/icons.svg#icon-anchor"></use></svg></a></h2>
 <pre><code class="sql">CREATE TABLE IF NOT EXISTS users
 DROP TABLE IF EXISTS users
@@ -143,7 +170,11 @@ a table to the database key it lives in, falling back to <code>defaultDbKey</cod
 <h2 id="errors" class="tsd-anchor-link">Errors<a href="#errors" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="assets/icons.svg#icon-anchor"></use></svg></a></h2>
 <p>Invalid input throws an <code>Error</code> with a descriptive message. Unknown commands
 suggest the closest match, for example
-<code>Unknown SQL command 'SELECTT'. Did you mean 'SELECT'?</code>.</p>
+<code>Unknown SQL command 'SELECTT'. Did you mean 'SELECT'?</code>. Empty queries,
+unterminated string literals and multiple statements passed to <code>parse</code> are also
+reported explicitly.</p>
+<p><code>HAVING</code>, subqueries and <code>LIMIT</code>/<code>ORDER BY</code> on <code>UPDATE</code> or <code>DELETE</code> are not
+supported because the current ValtheraDB API has no equivalent.</p>
 <h2 id="license" class="tsd-anchor-link">License<a href="#license" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="assets/icons.svg#icon-anchor"></use></svg></a></h2>
 <p>MIT. See <a href="media/LICENSE">LICENSE</a>.</p>
 </div></div>
